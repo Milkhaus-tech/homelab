@@ -21,7 +21,7 @@ ASSET_TYPES = {
     "index.html": "text/html",
     "teto-pattern.svg": "image/svg+xml",
     "teto-shocked.png": "image/png",
-    "teto-casino.png": "image/png",
+    "teto-bot.png": "image/png",
     "og.png": "image/png",
 }
 # Real shortcodes are 10-11 characters today; this keeps scanner words like /api/config off Instagram.
