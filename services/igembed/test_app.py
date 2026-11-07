@@ -6,7 +6,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
-from app import Extractor, _classify_failure, create_app
+from app import MISS_LIMIT, Extractor, _classify_failure, create_app
 from test_page import run_checks as run_page_checks
 
 
@@ -101,6 +101,11 @@ async def run_tests():
         assert (await client.get("/reel/no/", headers={"User-Agent": "Discordbot"})).status == 404
         assert (await client.get("/api/no")).status == 404
         assert (await client.get(f"/image/{ID}/0")).status == 404
+        for scanner in ("/api/config", "/api/settings", "/image/config", "/video/settings", "/image/config/1"):
+            assert (await client.get(scanner)).status == 404, scanner
+        assert (await client.get("/reel/config/", headers={"User-Agent": "Discordbot"})).status == 404
+        response = await client.get("/p/oldcode/", allow_redirects=False)
+        assert response.status == 302 and response.headers["Location"] == "https://www.instagram.com/p/oldcode/"
         assert (await client.get(f"/someone/tv/{ID}", headers={"User-Agent": "Discordbot"})).status == 200
         response = await client.get(f"/someone/reel/{ID}", headers={"User-Agent": "Slackbot"})
         assert response.status == 200
@@ -162,6 +167,30 @@ async def run_tests():
         )
         assert response.status == 302
         assert response.headers["Location"] == f"/image/{ID}"
+
+    class Missing:
+        def __init__(self):
+            self.calls = []
+
+        def extract(self, shortcode):
+            self.calls.append(shortcode)
+            raise RuntimeError("empty media response")
+
+    missing = Missing()
+    app = create_app(missing, BASE)
+    async with TestClient(TestServer(app)) as client:
+        codes = [f"Scanner{index:04d}" for index in range(MISS_LIMIT + 5)]
+        replies = [await (await client.get(f"/api/{code}")).json() for code in codes]
+        assert len(missing.calls) == MISS_LIMIT
+        assert [reply["error"] for reply in replies[:MISS_LIMIT]] == ["auth"] * MISS_LIMIT
+        assert [reply["error"] for reply in replies[MISS_LIMIT:]] == ["busy"] * 5
+        response = await client.get(f"/reel/{codes[-1]}", headers={"User-Agent": "Discordbot"})
+        assert response.status == 200 and response.headers["X-Igembed-Error"] == "busy"
+        assert "too many lookups" in await response.text()
+        # Refusals aren't cached, so a real post works again once the window clears.
+        app["extractions"].misses.clear()
+        response = await client.get(f"/api/{codes[-1]}")
+        assert (await response.json())["error"] == "auth" and len(missing.calls) == MISS_LIMIT + 1
 
     seen = {}
 
@@ -329,6 +358,18 @@ def run_extractor_checks():
             assert _classify_failure(str(exc)) == expected, exc
         else:
             raise AssertionError("extract should have raised")
+
+    for missing_error in ("[Instagram] X: post not found", "HTTP Error 404: Not Found"):
+        missing = Stub("c.txt", {None: RuntimeError(missing_error), "c.txt": RESULT})
+        try:
+            missing.extract(ID)
+        except RuntimeError:
+            assert missing.calls == [None], "the burner is not spent on a post that doesn't exist"
+        else:
+            raise AssertionError("extract should have raised")
+    for maybe_gated in ("HTTP Error 400: Bad Request", "this post is private"):
+        gated = Stub("c.txt", {None: RuntimeError(maybe_gated), "c.txt": RESULT})
+        assert gated.extract(ID) == RESULT and gated.calls == [None, "c.txt"]
 
     anonymous_only = Stub(None, {None: RuntimeError("login required")})
     try:

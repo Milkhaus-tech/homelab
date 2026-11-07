@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import time
+from collections import deque
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlencode
@@ -23,7 +24,10 @@ ASSET_TYPES = {
     "teto-casino.png": "image/png",
     "og.png": "image/png",
 }
-SHORTCODE_RE = re.compile(r"^[A-Za-z0-9_-]{5,32}$")
+# Real shortcodes are 10-11 characters today; this keeps scanner words like /api/config off Instagram.
+SHORTCODE = r"[A-Za-z0-9_-]{10,14}"
+SHORTCODE_RE = re.compile(SHORTCODE)
+MISS_LIMIT, MISS_WINDOW = 20, 60
 POST_RE = re.compile(
     r"^/(?:(?:reel|reels|p|tv)/([A-Za-z0-9_-]{5,32})|"
     r"[A-Za-z0-9._]+/(?:reel|reels|p|tv)/([A-Za-z0-9_-]{5,32}))/?$"
@@ -41,6 +45,7 @@ FAILURE_DESCRIPTIONS = {
     "auth": "Instagram won't show this post without a login",
     "gone": "this post is unavailable",
     "error": "couldn't fetch this post",
+    "busy": "too many lookups right now, try again in a minute",
 }
 
 
@@ -52,8 +57,8 @@ class Extractor:
         """Anonymous first; the burner session is spent only on posts that need a login."""
         try:
             return self._extract(shortcode, None)
-        except Exception:
-            if not self.cookies_file:
+        except Exception as exc:
+            if not self.cookies_file or _not_found(str(exc)):
                 raise
         try:
             return self._extract(shortcode, self.cookies_file)
@@ -155,6 +160,7 @@ class ExtractionCache:
         self.extractor = extractor
         self.cache = {}
         self.inflight = {}
+        self.misses = deque()
         self.semaphore = asyncio.Semaphore(3)
 
     async def get(self, shortcode):
@@ -166,6 +172,12 @@ class ExtractionCache:
         future = self.inflight.get(shortcode)
         if future is not None:
             return await asyncio.shield(future)
+
+        while self.misses and now - self.misses[0] >= MISS_WINDOW:
+            self.misses.popleft()
+        if len(self.misses) >= MISS_LIMIT:
+            LOG.warning("extraction id=%s outcome=refused misses=%d", shortcode, len(self.misses))
+            return "busy"
 
         loop = asyncio.get_running_loop()
         future = loop.create_future()
@@ -183,6 +195,8 @@ class ExtractionCache:
                     result = _classify_failure(str(exc))
             ttl = 300 if _failed(result) else 3600
             self.cache[shortcode] = (time.monotonic() + ttl, result)
+            if _failed(result):
+                self.misses.append(time.monotonic())
             self._trim()
             if not _failed(result):
                 LOG.info(
@@ -223,6 +237,14 @@ def _classify_failure(message):
     )):
         return "gone"
     return "error"
+
+
+def _not_found(message):
+    """A post that doesn't exist; other "gone" results can still open for a logged-in session."""
+    message = message.lower()
+    return _classify_failure(message) == "gone" and any(
+        marker in message for marker in ("not found", "does not exist", "http error 404")
+    )
 
 
 def _failed(result):
@@ -313,11 +335,11 @@ async def post_route(request):
     if not match:
         raise web.HTTPNotFound()
     shortcode = match.group(1) or match.group(2)
-    if not _valid_shortcode(shortcode):
-        raise web.HTTPNotFound()
     ua = request.headers.get("User-Agent", "")
     media = "Range" in request.headers or "Icy-MetaData" in request.headers
     bot = any(marker in ua.lower() for marker in BOT_MARKERS)
+    if (media or bot) and not _valid_shortcode(shortcode):
+        raise web.HTTPNotFound()
     classification = "media" if media else "bot" if bot else "human"
     LOG.info("post id=%s class=%s ua=%r", shortcode, classification, ua)
     if media:
@@ -546,7 +568,7 @@ def create_app(extractor=None, base_url=None, client_session=None):
     app["grid_locks"] = {}
     app.on_startup.append(_make_session)
     app.on_cleanup.append(_close_session)
-    code = r"{shortcode:[A-Za-z0-9_-]{5,32}}"
+    code = f"{{shortcode:{SHORTCODE}}}"
     app.router.add_get("/", root)
     app.router.add_get(r"/assets/{filename:[A-Za-z0-9._-]+}", asset_route)
     app.router.add_get("/healthz", healthz)
