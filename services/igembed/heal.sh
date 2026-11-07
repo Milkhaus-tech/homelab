@@ -2,11 +2,12 @@
 set -euo pipefail
 
 [[ -f burner.env ]] && source burner.env
+export IG_BURNER_ID="${IG_BURNER_ID:-}"
 
 BOT_DATA="${BOT_DATA:-/home/noah/discordbot/teto-private/data}"
 REQUEST="${REQUEST:-$BOT_DATA/igembed.heal}"
 RESULT="${RESULT:-$BOT_DATA/igembed.heal.result}"
-LOG="${LOG:-$BOT_DATA/igembed-heal.log}"
+LOG="${LOG:-/var/log/igembed-heal.log}"
 STATE="${STATE:-/var/lib/igembed-heal/last}"
 LOGIN_STATE="${LOGIN_STATE:-/var/lib/igembed-heal/last-login}"
 LOGIN_COOLDOWN="${LOGIN_COOLDOWN:-21600}"
@@ -29,24 +30,15 @@ result_written=false
 log_step() {
     local line
     line="$(date -u '+%Y-%m-%dT%H:%M:%SZ') $*"
-    if $DRY_RUN; then printf '[dry-run] %s\n' "$line"; else
-        mkdir -p "$BOT_DATA"
-        printf '%s\n' "$line" >> "$LOG"
-        chown "$BOT_UID:$BOT_UID" "$LOG" 2>/dev/null || true
-    fi
+    if $DRY_RUN; then printf '[dry-run] %s\n' "$line"; else printf '%s\n' "$line" >> "$LOG"; fi
 }
 
 write_result() {
     $have_request || return 0
-    local payload tmp
-    payload="$(python3 -c 'import json,sys,time; print(json.dumps({"requested_at":json.loads(sys.argv[1]),"healed":sys.argv[2]=="true","action":sys.argv[3],"detail":sys.argv[4],"finished_at":int(time.time())},separators=(",",":")))' "$requested_at_json" "$healed" "$action" "$detail")"
     if $DRY_RUN; then
-        printf '[dry-run] result %s\n' "$payload"
+        printf '[dry-run] result healed=%s action=%s detail=%s\n' "$healed" "$action" "$detail"
     else
-        tmp="$RESULT.tmp.$$"
-        printf '%s\n' "$payload" > "$tmp"
-        chown "$BOT_UID:$BOT_UID" "$tmp"
-        mv -f "$tmp" "$RESULT"
+        python3 heal_files.py write "$RESULT" "$BOT_UID" "$requested_at_json" "$healed" "$action" "$detail"
     fi
     result_written=true
 }
@@ -67,18 +59,18 @@ if ! flock -n 9; then
     exit 0
 fi
 
-if [[ ! -f "$REQUEST" ]]; then
+if [[ ! -e "$REQUEST" && ! -L "$REQUEST" ]]; then
     log_step "request missing"
     exit 0
 fi
-if ! parsed="$(python3 -c 'import base64,json,sys; d=json.load(open(sys.argv[1])); assert all(k in d for k in ("shortcode","reason","requested_at")); print(base64.b64encode(str(d["shortcode"]).encode()).decode()); print(base64.b64encode(str(d["reason"]).encode()).decode()); print(json.dumps(d["requested_at"]))' "$REQUEST" 2>/dev/null)"; then
+if ! parsed="$(python3 heal_files.py read "$REQUEST" 2>/dev/null)"; then
     log_step "request is unparseable"
-    $DRY_RUN || rm -f "$REQUEST"
+    $DRY_RUN || rm -rf -- "$REQUEST"
     exit 0
 fi
 mapfile -t fields <<< "$parsed"
-shortcode="$(printf '%s' "${fields[0]}" | base64 -d)"
-reason="$(printf '%s' "${fields[1]}" | base64 -d)"
+shortcode="${fields[0]}"
+reason="${fields[1]}"
 requested_at_json="${fields[2]}"
 have_request=true
 if $DRY_RUN; then log_step "would remove request $REQUEST"; else rm -f "$REQUEST"; fi
@@ -136,6 +128,8 @@ if [[ -z "$classification" ]]; then
     detail="healthy"
 elif [[ "$classification" == gone ]]; then
     detail="post unavailable, nothing to heal"
+elif [[ "$classification" == busy ]]; then
+    detail="mirror is refusing new lookups after too many misses, nothing to heal"
 else
     export_error="$(mktemp)"
     log_step "refreshing Instagram cookies"
