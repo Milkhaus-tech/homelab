@@ -10,6 +10,21 @@ import urllib.request
 import websocket
 
 
+def burner_cookies(cookies, burner_id):
+    """Instagram cookies, but only the burner's: this browser may hold Noah's real account."""
+    cookies = [
+        cookie for cookie in cookies
+        if cookie.get("domain", "").lower().endswith("instagram.com")
+    ]
+    if not any(cookie.get("name") == "sessionid" for cookie in cookies):
+        raise RuntimeError("burner is not logged in")
+    if not burner_id:
+        raise RuntimeError("IG_BURNER_ID is not set, refusing to export an unverified session")
+    if {c.get("value") for c in cookies if c.get("name") == "ds_user_id"} != {burner_id}:
+        raise RuntimeError("browser is logged into another Instagram account, refusing to export")
+    return cookies
+
+
 def main():
     if len(sys.argv) != 3:
         print(f"usage: {sys.argv[0]} <cdp_port> <out_file>", file=sys.stderr)
@@ -31,12 +46,10 @@ def main():
             connection.close()
         if "error" in reply:
             raise RuntimeError(reply["error"].get("message", "CDP cookie request failed"))
-        cookies = [
-            cookie for cookie in reply.get("result", {}).get("cookies", [])
-            if cookie.get("domain", "").lower().endswith("instagram.com")
-        ]
-        if not any(cookie.get("name") == "sessionid" for cookie in cookies):
-            raise RuntimeError("burner is not logged in")
+        cookies = burner_cookies(
+            reply.get("result", {}).get("cookies", []),
+            os.environ.get("IG_BURNER_ID", "").strip(),
+        )
 
         fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.fchmod(fd, 0o600)
