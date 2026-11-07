@@ -1,0 +1,11 @@
+[Unit]
+Description=Heal the igembed service (milkcat bot request)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/noah/homelab/services/igembed
+Environment=BOT_DATA=/home/noah/discordbot/teto-milkcat/data
+ExecStart=/home/noah/homelab/services/igembed/heal.sh
+TimeoutStartSec=300

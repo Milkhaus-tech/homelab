@@ -25,3 +25,4 @@ __pycache__/
 *.tmp
 .DS_Store
 services/igembed/cookies.txt
+services/igembed/cookies.txt.new

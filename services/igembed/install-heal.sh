@@ -14,9 +14,8 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 chmod +x "$SCRIPT_DIR/heal.sh" "$SCRIPT_DIR/export_cookies.py"
-cp "$SCRIPT_DIR/systemd/igembed-heal.path" "$UNIT_DIR/"
-cp "$SCRIPT_DIR/systemd/igembed-heal.service" "$UNIT_DIR/"
+cp "$SCRIPT_DIR"/systemd/igembed-heal* "$UNIT_DIR/"
 systemctl daemon-reload
-systemctl enable --now igembed-heal.path
+systemctl enable --now igembed-heal.path igembed-heal-public.path igembed-heal-milkcat.path
 
 echo "Done. Check with: systemctl status igembed-heal.path"

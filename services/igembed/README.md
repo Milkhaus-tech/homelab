@@ -26,13 +26,16 @@ installed).
 ## If it breaks
 
 My Discord bot (Teto) asks for a repair by dropping a request file, and a systemd path
-watcher (`sudo ./install-heal.sh`) runs [`heal.sh`](heal.sh):
+watcher per bot (`sudo ./install-heal.sh`) runs [`heal.sh`](heal.sh) as root. The bot's
+data folder is untrusted, so it only touches it through [`heal_files.py`](heal_files.py)
+and logs to `/var/log/igembed-heal.log`:
 
 1. After a 3-minute cooldown it recreates the container if it's unhealthy and retries
    the post. A deleted post needs no fix.
 2. A login or connection failure gets fresh cookies from the burner's session in the
    signed-in browser on noahlab ([virtual desktop](../../virtual-desktop/)), then a
-   restart and another try.
+   restart and another try. That browser is shared, so the export refuses any session
+   whose `ds_user_id` isn't `IG_BURNER_ID` in the gitignored `burner.env`.
 3. If the burner got logged out, [`login_burner.py`](login_burner.py) logs it back in
    with Bitwarden's autofill shortcut, at most every 6 hours, without reading the password.
 4. It leaves a result file for the bot. Anything it can't fix messages me.
@@ -42,7 +45,7 @@ watcher (`sudo ./install-heal.sh`) runs [`heal.sh`](heal.sh):
 | File | What it is |
 |---|---|
 | [`app.py`](app.py), [`Dockerfile`](Dockerfile), [`docker-compose.yml`](docker-compose.yml) | The server |
-| [`heal.sh`](heal.sh), [`install-heal.sh`](install-heal.sh), [`systemd/`](systemd/) | The repair path |
+| [`heal.sh`](heal.sh), [`heal_files.py`](heal_files.py), [`install-heal.sh`](install-heal.sh), [`systemd/`](systemd/) | The repair path |
 | [`export_cookies.py`](export_cookies.py), [`login_burner.py`](login_burner.py) | Cookie refresh and burner login |
-| [`test_app.py`](test_app.py), [`test_page.py`](test_page.py), [`test_login_burner.py`](test_login_burner.py) | Tests |
+| [`test_app.py`](test_app.py), [`test_page.py`](test_page.py), [`test_login_burner.py`](test_login_burner.py), [`test_heal_files.py`](test_heal_files.py) | Tests |
 | [`static/`](static/) | The landing page |
