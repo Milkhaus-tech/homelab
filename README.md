@@ -4,9 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 This is everything I run at home. Three machines in my house and one small VPS, hosting
-game servers for my friends, a movie site, my Discord bots, cameras, and a lot of
-automation for the house. It started because I just wanted a personal stream thing and
-kinda got out of hand lol.
+game servers for my friends, a media server, my Discord bots, cameras, and a lot of
+automation for the house. It started as a personal streaming server and grew from
+there.
 
 Every compose file, config and script in here is copied from the machine it actually
 runs on. The only difference is the passwords got pulled out on the way. The public side
@@ -89,7 +89,7 @@ knowing before you copy it.
 - [`services/xmrig`](services/xmrig/): a CPU miner that backs off when noahlab gets hot (off right now)
 - [`tools/`](tools/): the scripts that keep this repo safe to be public
 
-## Stuff I learned the hard way
+## Lessons learned
 
 Nothing works how you think it does, I promise. Most of what's in here exists because
 something broke first:
